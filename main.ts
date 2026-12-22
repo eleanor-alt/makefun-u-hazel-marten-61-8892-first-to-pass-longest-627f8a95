@@ -15,15 +15,22 @@
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
+// Radii scratch space, grown on demand and reused for every line and
+// for both passes: each pass writes d[i] before any mirror read of it,
+// so one shared array is safe and avoids two allocations per line on
+// inputs with tens of thousands of short lines.
+let scratch = new Int32Array(0);
+
 // Longest palindromic substring length within buf[start..end).
 function longestPalindrome(buf: Buffer, start: number, end: number): number {
   const n = end - start;
   if (n <= 1) return n;
   let best = 1;
+  if (scratch.length < n) scratch = new Int32Array(n);
 
   // Odd-length palindromes: d1[i] = radius count, palindrome length
   // 2*d1[i]-1 centred at i.
-  const d1 = new Int32Array(n);
+  const d1 = scratch;
   let l = 0;
   let r = -1;
   for (let i = 0; i < n; i++) {
@@ -47,7 +54,7 @@ function longestPalindrome(buf: Buffer, start: number, end: number): number {
 
   // Even-length palindromes: d2[i] = radius, palindrome length 2*d2[i]
   // centred between i-1 and i.
-  const d2 = new Int32Array(n);
+  const d2 = scratch;
   l = 0;
   r = -1;
   for (let i = 0; i < n; i++) {
@@ -73,12 +80,13 @@ function longestPalindrome(buf: Buffer, start: number, end: number): number {
 function solve(data: Buffer): string {
   const answers: string[] = [];
   let lineStart = 0;
-  for (let i = 0; i < data.length; i++) {
-    if (data[i] === 0x0a) {
-      // LF terminates a line; the line is data[lineStart..i).
-      answers.push(String(longestPalindrome(data, lineStart, i)));
-      lineStart = i + 1;
-    }
+  // Buffer.indexOf scans for LF in native code instead of a JS byte loop.
+  for (;;) {
+    const i = data.indexOf(0x0a, lineStart);
+    if (i === -1) break;
+    // LF terminates a line; the line is data[lineStart..i).
+    answers.push(String(longestPalindrome(data, lineStart, i)));
+    lineStart = i + 1;
   }
   // Per the contract the file ends with LF, so nothing remains. If a
   // final unterminated piece ever appeared, treat it as one more line
